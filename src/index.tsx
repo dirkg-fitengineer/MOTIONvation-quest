@@ -53,16 +53,14 @@ const App:React.FC=()=>{
   const daysLogged=useMemo(()=> new Set(entries.map(e=>e.date)).size,[entries]);
   const avgs=useMemo(()=>({ steps:Math.round(totals.steps/Math.max(1,daysLogged)), pushups:Math.round(totals.pushups/Math.max(1,daysLogged)), pullups:Math.round(totals.pullups/Math.max(1,daysLogged)) }),[totals.steps,totals.pushups,totals.pullups,daysLogged]);
   const weekTotals=useMemo(()=>{ const now=new Date(); const w=entries.filter(e=> inWeek(e.date,now)); return{steps:total(w,'steps'),pushups:total(w,'pushups'),pullups:total(w,'pullups')}; },[entries]);
-  const weekMax=useMemo(()=>{ const refs=Array.from({length:8},(_,i)=>{const d=new Date(); d.setDate(d.getDate()-7*i); return d;}); const sum=(r:Date,k:'steps'|'pushups'|'pullups')=> total(entries.filter(e=> inWeek(e.date,r)),k); return{ steps:Math.max(1,weekTotals.steps,...refs.map(r=>sum(r,'steps'))), pushups:Math.max(1,weekTotals.pushups,...refs.map(r=>sum(r,'pushups'))), pullups:Math.max(1,weekTotals.pullups,...refs.map(r=>sum(r,'pullups'))) }; },[entries,weekTotals.steps,weekTotals.pushups,weekTotals.pullups]);
+  const weekMax=useMemo(()=>{ const refs=Array.from({length:8},(_,i)=>{const d=new Date(); d.setDate(d.getDate()-7*i); return d;}); const sum=(r:Date,k:'steps'|'pushups'|'pullups')=> total(entries.filter(e=> inWeek(e.date,r)),k); return{ steps:Math.max(1,weekTotals.steps,...refs.map(r=>sum(r,'steps'))), pushups:Math.max(1,weekTotals.pushups,...refs.map(r=>sum(r,'pushups'))), pullups:Math.max(1,weekTotals.pullups,...refs.map(r=>sum(r,'pullups')))}; },[entries,weekTotals.steps,weekTotals.pushups,weekTotals.pullups]);
 
   const onDelete=(id:string)=> setEntries(p=> p.filter(e=> e.id!==id));
   const onSave=(entry:DailyEntry,isEdit=false)=> setEntries(p=>{ const c=[...p]; if(isEdit){ const i=c.findIndex(e=> e.id===entry.id); if(i>=0) c[i]=entry; } else c.push(entry); return c; });
   const handleAuthed=()=>{ sessionStorage.setItem(SS_AUTH,'1'); setAuth(true); const fn=def.current; def.current=null; fn?.(); };
 
   // Sanity & extra tests
-  useEffect(()=>{ try{ const t=isoToday(); const y=new Date(Date.now()-86400000).toISOString().slice(0,10); console.assert(calcStreak([{id:'1',date:t,steps:1,pushups:0,pullups:0}])===1,'streak today'); console.assert(calcStreak([{id:'1',date:t,steps:0,pushups:0,pullups:0},{id:'2',date:y,steps:0,pushups:0,pullups:0}])>=2,'streak 2'); console.assert(total([{id:'1',date:'2020-01-01',steps:3,pushups:0,pullups:0}], 'steps')===3,'total steps'); console.assert(inWeek(t)===true,'today in week'); // Durchschnitt: 2 Tage, 10+30 Schritte => 20
-    const avgTestEntries:DailyEntry[]=[{id:'a',date:'2024-01-01',steps:10,pushups:0,pullups:0},{id:'b',date:'2024-01-02',steps:30,pushups:0,pullups:0}];
-    const avgSteps=Math.round(total(avgTestEntries,'steps')/new Set(avgTestEntries.map(e=>e.date)).size); console.assert(avgSteps===20,'avg steps 20'); console.assert(typeof AuthBadge === 'function','AuthBadge vorhanden'); }catch{} },[]);
+  useEffect(()=>{ try{ const t=isoToday(); const y=new Date(Date.now()-86400000).toISOString().slice(0,10); console.assert(calcStreak([{id:'1',date:t,steps:1,pushups:0,pullups:0}])===1,'streak today'); console.assert(calcStreak([{id:'1',date:t,steps:0,pushups:0,pullups:0},{id:'2',date:y,steps:0,pushups:0,pullups:0}])>=2,'streak 2'); console.assert(total([{id:'1',date:'2020-01-01',steps:3,pushups:0,pullups:0}], 'steps')===3,'total steps'); console.assert(inWeek(t)===true,'today in week'); const avgTestEntries:DailyEntry[]=[{id:'a',date:'2024-01-01',steps:10,pushups:0,pullups:0},{id:'b',date:'2024-01-02',steps:30,pushups:0,pullups:0}]; const avgSteps=Math.round(total(avgTestEntries,'steps')/new Set(avgTestEntries.map(e=>e.date)).size); console.assert(avgSteps===20,'avg steps 20'); console.assert(typeof AuthBadge === 'function','AuthBadge vorhanden'); }catch{} },[]);
 
   return (
     <Shell>
@@ -134,10 +132,32 @@ const App:React.FC=()=>{
 };
 
 // ------- Shell & UI
-const Shell:React.FC<React.PropsWithChildren<{children:React.ReactNode}>>=({children})=>{ useInjectFonts(); return (
-  <div className="min-h-screen w-full text-[var(--comic-dark)]" style={{"--comic-cream":COMIC.cream as any,"--comic-blue":COMIC.blue as any,"--comic-yellow":COMIC.yellow as any,"--comic-green":COMIC.green as any,"--comic-dark":COMIC.dark as any, background:`radial-gradient(circle at 20px 20px, rgba(0,0,0,0.05) 1px, transparent 1px)`, backgroundSize:'14px 14px', backgroundColor:COMIC.cream, fontFamily:'Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif'}}>
-    <div className="max-w-6xl mx-auto px-4 py-8">{children}</div>
-  </div> ); };
+const Shell:React.FC<React.PropsWithChildren<{children:React.ReactNode}>>=({children})=>{ 
+  useInjectFonts();
+  // FIX: CSS-Variablen sauber typisieren, damit TypeScript nicht meckert (TS2353)
+  const styleVars = {
+    '--comic-cream': COMIC.cream,
+    '--comic-blue': COMIC.blue,
+    '--comic-yellow': COMIC.yellow,
+    '--comic-green': COMIC.green,
+    '--comic-dark': COMIC.dark,
+  } as React.CSSProperties;
+
+  return (
+    <div
+      className="min-h-screen w-full text-[var(--comic-dark)]"
+      style={{
+        ...styleVars,
+        background: `radial-gradient(circle at 20px 20px, rgba(0,0,0,0.05) 1px, transparent 1px)`,
+        backgroundSize: '14px 14px',
+        backgroundColor: COMIC.cream,
+        fontFamily: 'Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif',
+      }}
+    >
+      <div className="max-w-6xl mx-auto px-4 py-8">{children}</div>
+    </div>
+  ); 
+};
 
 const Panel:React.FC<React.PropsWithChildren<{title?:string;actions?:React.ReactNode;tone?:'blue'|'yellow'|'green'|'cream'}>>=({title,actions,tone='cream',children})=>{ const toneBg={blue:'bg-[#009DE0]',yellow:'bg-[#FFD800]',green:'bg-[#008C8C]',cream:'bg-[#F3E5AB]'}[tone]; const toneText=(tone==='blue'||tone==='green')? 'text-white':'text-[#2C2A29]'; return (<div className={`border-4 border-[#2C2A29] ${toneBg} ${toneText} shadow-[8px_8px_0px_#2C2A29] rounded-xl p-4`} style={{transition:'transform 120ms ease, box-shadow 120ms ease'}}><div className="flex items-center justify-between mb-2">{title? <h2 style={{fontFamily:'Bangers, cursive'}} className="text-2xl tracking-wide drop-shadow-[2px_2px_0_rgba(44,42,41,0.3)]">{title}</h2>:<div/>}<div className="flex gap-2">{actions}</div></div>{children}</div>); };
 

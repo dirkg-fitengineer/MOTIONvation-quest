@@ -1,20 +1,12 @@
-# Motionvation Quest
+# Motionvation Quest – Ready for Vercel
+- React + TypeScript + Vite + Tailwind
+- Daten in localStorage/sessionStorage
+- Demo-Passwort: `hero`
 
-Vite + React + TypeScript + Tailwind. Daten werden lokal in `localStorage`/`sessionStorage` gespeichert.
-Login-Demo-Passwort: `hero` (nur benötigt zum Bearbeiten/Löschen).
-
-## Entwicklung
-```bash
+## Dev
 npm i
 npm run dev
-```
 
 ## Build
-```bash
 npm run build
 npm run preview
-```
-
-## Deploy auf Vercel
-- Repo zu GitHub pushen
-- Vercel: New Project -> Repo -> Framework: Vite (autodetect) -> build `npm run build`, output `dist`
