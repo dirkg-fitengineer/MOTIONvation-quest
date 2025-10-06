@@ -1,4 +1,4 @@
-// index.tsx — Single‑file App (Canvas‑freundlich: Default‑Export, kein createRoot)
+// index.tsx — Single-file App (Canvas-freundlich: Default-Export, kein createRoot)
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2, Pencil, Trophy, LockKeyhole, LogIn, X, CheckCircle2, Sparkles, Eye, EyeOff } from "lucide-react";
 
@@ -23,11 +23,61 @@ const weekRange=(d=new Date())=>{const x=new Date(d); const day=(x.getDay()+6)%7
 const inWeek=(iso:string, ref=new Date())=>{ const t=new Date(iso); const {mon,sun}=weekRange(ref); return t>=mon && t<=sun; };
 const calcStreak=(entries:DailyEntry[])=>{ const set=new Set(entries.map(e=>e.date)); let s=0; let c=new Date(); while(true){ const iso=c.toISOString().slice(0,10); if(set.has(iso)){ s++; c.setDate(c.getDate()-1);} else break;} return s; };
 
+// ------- Export/Import helpers
+const toCSV=(rows:DailyEntry[])=>{
+  const header=['date','steps','pushups','pullups','note'];
+  const escape=(v:string)=> '"'+v.replaceAll('"','""')+'"';
+  const lines=[header.join(',')].concat(
+    rows.map(r=>[
+      r.date,
+      String(r.steps||0),
+      String(r.pushups||0),
+      String(r.pullups||0),
+      r.note? escape(r.note):''
+    ].join(','))
+  );
+  return lines.join('\n');
+};
+
+const fromCSV=(csv:string):DailyEntry[]=>{
+  const lines=csv.trim().split(/\r?\n/);
+  if(lines.length<=1) return [];
+  const header=lines[0].split(',').map(s=>s.trim().toLowerCase());
+  const idx=(k:string)=> header.indexOf(k);
+  const out:DailyEntry[]=[];
+  for(let i=1;i<lines.length;i++){
+    const raw=lines[i];
+    if(!raw.trim()) continue;
+    // simple CSV split (unterstützt Quotes um Note)
+    const parts=[] as string[];
+    let cur='', q=false; for(const ch of raw){ if(ch==='"'){ q=!q; continue;} if(ch===',' && !q){ parts.push(cur); cur=''; } else { cur+=ch; } } parts.push(cur);
+    const date=parts[idx('date')]?.trim();
+    const steps=Number(parts[idx('steps')]||0);
+    const pushups=Number(parts[idx('pushups')]||0);
+    const pullups=Number(parts[idx('pullups')]||0);
+    const note=(parts[idx('note')]||'').replaceAll('""','"');
+    if(!date || Number.isNaN(steps) || Number.isNaN(pushups) || Number.isNaN(pullups)) continue;
+    out.push({ id: uid(), date, steps, pushups, pullups, note });
+  }
+  return out;
+};
+
+const download=(filename:string, text:string)=>{
+  const blob=new Blob([text],{type:'text/plain;charset=utf-8'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=filename; a.click(); URL.revokeObjectURL(a.href);
+};
+
+const mergeByDate=(existing:DailyEntry[], incoming:DailyEntry[])=>{
+  const map=new Map(existing.map(e=>[e.date,e] as const));
+  for(const r of incoming){ map.set(r.date, {...r, id: map.get(r.date)?.id || uid()}); }
+  return Array.from(map.values()).sort((a,b)=> a.date.localeCompare(b.date));
+};
+
 // ------- Achievements
 const ACH_RULES = [
-  { id:'streak7', title:'7‑Tage‑Streak', description:'7 Tage in Folge geloggt. Pow!', test:(e:DailyEntry[])=> calcStreak(e)>=7 },
-  { id:'steps200k', title:'200k‑Schritte‑Club', description:'200.000 Schritte insgesamt. BAM!', test:(e:DailyEntry[])=> total(e,'steps')>=200_000 },
-  { id:'pushups1000', title:'1000‑Liegestütze‑Meister', description:'1.000 Liegestütze gesammelt. Kaboom!', test:(e:DailyEntry[])=> total(e,'pushups')>=1_000 },
+  { id:'streak7', title:'7-Tage-Streak', description:'7 Tage in Folge geloggt. Pow!', test:(e:DailyEntry[])=> calcStreak(e)>=7 },
+  { id:'steps200k', title:'200k-Schritte-Club', description:'200.000 Schritte insgesamt. BAM!', test:(e:DailyEntry[])=> total(e,'steps')>=200_000 },
+  { id:'pushups1000', title:'1000-Liegestütze-Meister', description:'1.000 Liegestütze gesammelt. Kaboom!', test:(e:DailyEntry[])=> total(e,'pushups')>=1_000 },
 ] as const;
 
 // ------- Fonts
@@ -42,6 +92,9 @@ const App:React.FC=()=>{
   const [coachLine,setCoachLine]=useState(''); const [showPwd,setShowPwd]=useState(false); const def=useRef<(()=>void)|null>(null);
   const [popup,setPopup]=useState<{open:boolean;items:Achievement[]}>({open:false,items:[]});
   const [confirmClear,setConfirmClear]=useState(false); const [confirmDeleteId,setConfirmDeleteId]=useState<string|null>(null);
+  // Export/Import state
+  const fileRef=useRef<HTMLInputElement|null>(null);
+  const [pendingImport,setPendingImport]=useState<DailyEntry[]|null>(null);
 
   useEffect(()=> writeEntries(entries),[entries]); useEffect(()=> writeAchievements(achs),[achs]);
   useEffect(()=>{ const now=new Date().toISOString(); const unlocked=new Set(achs.map(a=>a.id)); const next=[...achs]; const newly:Achievement[]=[]; ACH_RULES.forEach(r=>{ if(!unlocked.has(r.id)&&r.test(entries)){ const a:Achievement={id:r.id,title:r.title,description:r.description,unlockedAt:now}; next.push(a); newly.push(a);} }); if(next.length!==achs.length){ setAchs(next); if(newly.length) setPopup({open:true,items:newly}); } },[entries]);
@@ -59,8 +112,9 @@ const App:React.FC=()=>{
   const onSave=(entry:DailyEntry,isEdit=false)=> setEntries(p=>{ const c=[...p]; if(isEdit){ const i=c.findIndex(e=> e.id===entry.id); if(i>=0) c[i]=entry; } else c.push(entry); return c; });
   const handleAuthed=()=>{ sessionStorage.setItem(SS_AUTH,'1'); setAuth(true); const fn=def.current; def.current=null; fn?.(); };
 
-  // Sanity & extra tests
-  useEffect(()=>{ try{ const t=isoToday(); const y=new Date(Date.now()-86400000).toISOString().slice(0,10); console.assert(calcStreak([{id:'1',date:t,steps:1,pushups:0,pullups:0}])===1,'streak today'); console.assert(calcStreak([{id:'1',date:t,steps:0,pushups:0,pullups:0},{id:'2',date:y,steps:0,pushups:0,pullups:0}])>=2,'streak 2'); console.assert(total([{id:'1',date:'2020-01-01',steps:3,pushups:0,pullups:0}], 'steps')===3,'total steps'); console.assert(inWeek(t)===true,'today in week'); const avgTestEntries:DailyEntry[]=[{id:'a',date:'2024-01-01',steps:10,pushups:0,pullups:0},{id:'b',date:'2024-01-02',steps:30,pushups:0,pullups:0}]; const avgSteps=Math.round(total(avgTestEntries,'steps')/new Set(avgTestEntries.map(e=>e.date)).size); console.assert(avgSteps===20,'avg steps 20'); console.assert(typeof AuthBadge === 'function','AuthBadge vorhanden'); }catch{} },[]);
+  // Sanity & extra tests (nicht entfernen)
+  useEffect(()=>{ try{ const t=isoToday(); const y=new Date(Date.now()-86400000).toISOString().slice(0,10); console.assert(calcStreak([{id:'1',date:t,steps:1,pushups:0,pullups:0}])===1,'streak today'); console.assert(calcStreak([{id:'1',date:t,steps:0,pushups:0,pullups:0},{id:'2',date:y,steps:0,pushups:0,pullups:0}])>=2,'streak 2'); console.assert(total([{id:'1',date:'2020-01-01',steps:3,pushups:0,pullups:0}], 'steps')===3,'total steps'); console.assert(inWeek(t)===true,'today in week'); const avgTestEntries:DailyEntry[]=[{id:'a',date:'2024-01-01',steps:10,pushups:0,pullups:0},{id:'b',date:'2024-01-02',steps:30,pushups:0,pullups:0}]; const avgSteps=Math.round(total(avgTestEntries,'steps')/new Set(avgTestEntries.map(e=>e.date)).size); console.assert(avgSteps===20,'avg steps 20'); console.assert(typeof AuthBadge === 'function','AuthBadge vorhanden'); // CSV roundtrip
+      const rtt:DailyEntry[]=[{id:'x',date:'2024-01-03',steps:5,pushups:2,pullups:1,note:'hi "quote"'}]; const back=fromCSV(toCSV(rtt)); console.assert(back.length===1 && back[0].date==='2024-01-03','csv roundtrip ok'); }catch{} },[]);
 
   return (
     <Shell>
@@ -68,9 +122,13 @@ const App:React.FC=()=>{
         <div className="flex items-start justify-between gap-4">
           <div>
             <h1 className="text-4xl" style={{fontFamily:'Bangers, cursive'}}>Motionvation <span className="text-[#009DE0]">Quest</span></h1>
-            <p className="mt-1 text-sm font-semibold tracking-wide uppercase">Werde Held deiner eigenen Fitness‑Saga.</p>
+            <p className="mt-1 text-sm font-semibold tracking-wide uppercase">Werde Held deiner eigenen Fitness-Saga.</p>
           </div>
           <div className="flex items-center gap-3">
+            {/* Export/Import */}
+            <button type="button" onClick={()=>download('motionvation-entries.json', JSON.stringify(entries,null,2))} className="hidden sm:inline-flex items-center gap-2 border-4 border-[#2C2A29] bg-white rounded-xl px-3 py-2 shadow-[6px_6px_0px_#2C2A29]">Export JSON</button>
+            <button type="button" onClick={()=>download('motionvation-entries.csv', toCSV(entries))} className="hidden sm:inline-flex items-center gap-2 border-4 border-[#2C2A29] bg-white rounded-xl px-3 py-2 shadow-[6px_6px_0px_#2C2A29]">Export CSV</button>
+            <button type="button" onClick={()=>fileRef.current?.click()} className="hidden sm:inline-flex items-center gap-2 border-4 border-[#2C2A29] bg-white rounded-xl px-3 py-2 shadow-[6px_6px_0px_#2C2A29]">Import</button>
             <AuthBadge auth={auth} onClick={()=>{ if(auth){ sessionStorage.removeItem(SS_AUTH); setAuth(false);} else setShowPwd(true); }}/>
             <button type="button" onClick={()=> setConfirmClear(true)} className="inline-flex items-center gap-2 border-4 border-[#2C2A29] bg-[#FFD800] text-[#2C2A29] rounded-xl px-4 py-2 shadow-[6px_6px_0px_#2C2A29]"><Trash2 className="w-5 h-5"/>Alles löschen</button>
             <button type="button" onClick={()=>{ if(auth){ setEditing(null); setShowForm(true);} else { def.current=()=>{ setEditing(null); setShowForm(true);}; setShowPwd(true);} }} className="inline-flex items-center gap-2 border-4 border-[#2C2A29] bg-[#009DE0] text-white rounded-xl px-4 py-2 shadow-[6px_6px_0px_#2C2A29]"><Plus className="w-5 h-5"/>Tagesmission</button>
@@ -79,7 +137,7 @@ const App:React.FC=()=>{
       </header>
 
       <div className="grid md:grid-cols-3 gap-4 mb-6">
-        <Panel tone="blue" title="Helden‑Dashboard" actions={<BadgeShelf achievements={achs}/> }>
+        <Panel tone="blue" title="Helden-Dashboard" actions={<BadgeShelf achievements={achs}/> }>
           <div className="grid gap-3">
             <Progress label="Schritte (Woche)" value={weekTotals.steps} max={weekMax.steps} color={COMIC.yellow}/>
             <Progress label="Liegestütze (Woche)" value={weekTotals.pushups} max={weekMax.pushups} color={COMIC.green}/>
@@ -108,7 +166,7 @@ const App:React.FC=()=>{
         <Panel tone="green" title="Motivation"><CoachKO text={coachLine}/><DailyMotivation/></Panel>
       </div>
 
-      <Panel title="Quest‑Chronik (Logbuch)" tone="cream">
+      <Panel title="Quest-Chronik (Logbuch)" tone="cream">
         {entries.length===0? <EmptyLog/> : (
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {[...entries].sort((a,b)=> b.date.localeCompare(a.date)).map(e=> (
@@ -127,6 +185,22 @@ const App:React.FC=()=>{
       {confirmDeleteId && (<ConfirmModal message="Diesen Eintrag wirklich löschen?" confirmLabel="Ja, löschen" cancelLabel="Abbrechen" onCancel={()=> setConfirmDeleteId(null)} onConfirm={()=>{ if(confirmDeleteId) onDelete(confirmDeleteId); setConfirmDeleteId(null);} } />)}
       {popup.open && (<AchievementPopup items={popup.items} onClose={()=> setPopup({open:false,items:[]})} />)}
       {confirmClear && (<ConfirmModal message="Wirklich ALLES löschen? Deine Einträge und Errungenschaften werden lokal entfernt." confirmLabel="Ja, löschen" cancelLabel="Abbrechen" onCancel={()=> setConfirmClear(false)} onConfirm={()=>{ setConfirmClear(false); localStorage.removeItem(LS_ENTRIES); localStorage.removeItem(LS_ACH); setEntries([]); setAchs([]);} } />)}
+      {/* hidden file input & import confirmation */}
+      <input ref={fileRef} type="file" accept=".json,.csv" className="hidden" onChange={async (e)=>{
+        const f=e.target.files?.[0]; if(!f) return; const text=await f.text();
+        try{ const data=JSON.parse(text) as DailyEntry[]; if(Array.isArray(data)) { setPendingImport(data.map(d=> ({ id: uid(), ...d } as DailyEntry))); return; } }catch{}
+        const csvRows=fromCSV(text); setPendingImport(csvRows);
+        e.currentTarget.value='';
+      }} />
+      {pendingImport && (
+        <ConfirmModal
+          message={`Import gefunden: ${pendingImport.length} Einträge. Einträge mit gleichem Datum werden überschrieben. Fortfahren?`}
+          confirmLabel="Import starten"
+          cancelLabel="Abbrechen"
+          onCancel={()=> setPendingImport(null)}
+          onConfirm={()=>{ const merged=mergeByDate(entries, pendingImport); setEntries(merged); setPendingImport(null); }}
+        />
+      )}
     </Shell>
   );
 };
@@ -134,7 +208,7 @@ const App:React.FC=()=>{
 // ------- Shell & UI
 const Shell:React.FC<React.PropsWithChildren<{children:React.ReactNode}>>=({children})=>{ 
   useInjectFonts();
-  // FIX: CSS-Variablen sauber typisieren, damit TypeScript nicht meckert (TS2353)
+  // FIX: CSS-Variablen sauber typisieren (TS2353)
   const styleVars = {
     '--comic-cream': COMIC.cream,
     '--comic-blue': COMIC.blue,
@@ -169,18 +243,18 @@ const EmptyLog:React.FC=()=> (<div className="flex items-center justify-center p
 
 const CoachKO:React.FC<{text:string}>=({text})=>(<div className="mt-0 border-4 border-[#2C2A29] bg-white rounded-xl p-3 shadow-[6px_6px_0px_#2C2A29]"><div className="flex items-center gap-2"><div className="relative"><div className="w-12 h-12 rounded-full bg-[#FFD800] border-4 border-[#2C2A29] shadow-[4px_4px_0px_#2C2A29]"/><div className="absolute -bottom-1 -right-1 bg-[#009DE0] text-white text-[10px] font-black px-2 py-0.5 border-2 border-[#2C2A29] rounded">KO</div></div><div><div style={{fontFamily:'Bangers, cursive'}} className="text-xl leading-5">Coach K.O.</div><div className="text-sm font-semibold">{text}</div></div></div></div>);
 
-const DailyMotivation:React.FC=()=>{ const today=isoToday(); const lines=useMemo(()=>["Dein Körper kann mehr als dein Kopf vermutet.","Mini-Schritt, Maxi-Effekt.","Konstanz schlägt Perfektion.","Atmen. Schultern tief. Weiter.","Eine Übung ist besser als keine Übung.","Du brauchst keinen perfekten Plan – nur den nächsten Schritt."],[]); const seed=Array.from(today).reduce((s,c)=> s+c.charCodeAt(0),0); const quote=lines[seed%lines.length]; return(<div className="mt-3 border-4 border-[#2C2A29] bg-white rounded-xl p-3 shadow-[6px_6px_0px_#2C2A29]"><div style={{fontFamily:'Bangers, cursive'}} className="text-xl mb-1">Tages‑Motivation</div><div className="font-semibold">{quote}</div><div className="text-xs opacity-70 mt-1">(wechselt täglich)</div></div>); };
+const DailyMotivation:React.FC=()=>{ const today=isoToday(); const lines=useMemo(()=>["Dein Körper kann mehr als dein Kopf vermutet.","Mini-Schritt, Maxi-Effekt.","Konstanz schlägt Perfektion.","Atmen. Schultern tief. Weiter.","Eine Übung ist besser als keine Übung.","Du brauchst keinen perfekten Plan – nur den nächsten Schritt."],[]); const seed=Array.from(today).reduce((s,c)=> s+c.charCodeAt(0),0); const quote=lines[seed%lines.length]; return(<div className="mt-3 border-4 border-[#2C2A29] bg-white rounded-xl p-3 shadow-[6px_6px_0px_#2C2A29]"><div style={{fontFamily:'Bangers, cursive'}} className="text-xl mb-1">Tages-Motivation</div><div className="font-semibold">{quote}</div><div className="text-xs opacity-70 mt-1">(wechselt täglich)</div></div>); };
 
 const BadgeShelf:React.FC<{achievements:Achievement[]}>=({achievements})=>{ const recent=[...achievements].sort((a,b)=> b.unlockedAt.localeCompare(a.unlockedAt)).slice(0,4); return(<div className="flex -space-x-2">{recent.map(a=>(<div key={a.id} title={a.title} className="w-8 h-8 rounded-full bg-white border-4 border-[#2C2A29] shadow-[4px_4px_0px_#2C2A29] flex items-center justify-center"><Trophy className="w-4 h-4"/></div>))}</div>); };
 
-const AchievementsList:React.FC<{achievements:Achievement[]}>=({achievements})=>(<div className="grid gap-2">{ACH_RULES.map(r=>{ const u=achievements.find(a=>a.id===r.id); return(<div key={r.id} className={`flex items-center gap-3 border-4 border-[#2C2A29] rounded-xl px-3 py-2 shadow-[6px_6px_0px_#2C2A29] ${u?'bg-white':'bg-white opacity-60'}`}><div className={`w-10 h-10 rounded-full border-4 border-[#2C2A29] flex items-center justify-center ${u?'bg-[#FFD800]':'bg-[#F3E5AB]'}`}>{u? <CheckCircle2 className="w-6 h-6"/> : <Trophy className="w-6 h-6"/>}</div><div><div className="font-extrabold">{r.title}</div><div className="text-sm">{r.description}</div></div><div className="ml-auto text-xs font-bold">{u? new Date(u.unlockedAt).toLocaleDateString():'gesperrt'}</div></div>); })}</div>);
+const AchievementsList:React.FC<{achievements:Achievement[]}>=({achievements})=>(<div className="grid gap-2">{ACH_RULES.map(r=>{ const u=achievements.find(a=>a.id===r.id); return(<div key={r.id} className={`flex items-center gap-3 border-4 border-[#2C2A29] rounded-xl px-3 py-2 shadow-[6px_6px_0px_#2C2A29] ${u?'bg-white':'bg-white opacity-60'}`}> <div className={`w-10 h-10 rounded-full border-4 border-[#2C2A29] flex items-center justify-center ${u?'bg-[#FFD800]':'bg-[#F3E5AB]'}`}>{u? <CheckCircle2 className="w-6 h-6"/> : <Trophy className="w-6 h-6"/>}</div><div><div className="font-extrabold">{r.title}</div><div className="text-sm">{r.description}</div></div><div className="ml-auto text-xs font-bold">{u? new Date(u.unlockedAt).toLocaleDateString():'gesperrt'}</div></div>); })}</div>);
 
 const DailyEntryCard:React.FC<{entry:DailyEntry; canEdit?:boolean; onEdit?:()=>void; onDelete?:()=>void; onNeedAuth?:()=>void}>=({entry,canEdit,onEdit,onDelete,onNeedAuth})=>(<div className="border-4 border-[#2C2A29] bg-white rounded-xl p-4 shadow-[8px_8px_0px_#2C2A29] relative"><div className="flex items-start justify-between gap-2"><div><div style={{fontFamily:'Bangers, cursive'}} className="text-xl leading-5">{new Date(entry.date).toLocaleDateString()}</div>{entry.note&&<div className="text-sm opacity-80 mt-1">{entry.note}</div>}</div><div className="flex gap-1"><button type="button" onClick={canEdit? onEdit:onNeedAuth} className={`p-2 rounded-lg border-4 border-[#2C2A29] shadow-[4px_4px_0px_#2C2A29] ${canEdit?'bg-[#FFD800]':'bg-white opacity-60'}`} title={canEdit?'Bearbeiten':'Login erforderlich'}><Pencil className="w-4 h-4"/></button><button type="button" onClick={canEdit? onDelete:onNeedAuth} className={`p-2 rounded-lg border-4 border-[#2C2A29] shadow-[4px_4px_0px_#2C2A29] ${canEdit?'bg-[#009DE0] text-white':'bg-white opacity-60'}`} title={canEdit?'Löschen':'Login erforderlich'}><Trash2 className="w-4 h-4"/></button></div></div><div className="grid grid-cols-3 gap-2 mt-3"><Mini label="Schritte" value={entry.steps} tone="yellow"/><Mini label="Liegestütze" value={entry.pushups} tone="green"/><Mini label="Klimmzüge" value={entry.pullups} tone="yellow"/></div></div>);
 
 const Mini:React.FC<{label:string;value:number;tone:'yellow'|'green'}>=({label,value,tone})=>(<div className={`border-4 border-[#2C2A29] rounded-lg px-2 py-2 text-center shadow-[4px_4px_0px_#2C2A29] ${tone==='yellow'?'bg-[#FFD800] text-[#2C2A29]':'bg-[#008C8C] text-white'}`}><div className="text-[10px] font-black uppercase tracking-wide opacity-80">{label}</div><div className="text-lg font-extrabold">{fmt(value)}</div></div>);
 const DashStat:React.FC<{title:string;value:number;tone:'yellow'|'green'}>=({title,value,tone})=>(<div className={`border-4 border-[#2C2A29] rounded-xl px-3 py-3 text-center shadow-[6px_6px_0px_#2C2A29] bg-white`}><div className="text-xs font-black uppercase tracking-wide opacity-80">{title}</div><div className={`text-2xl font-extrabold ${tone==='green'?'text-[#008C8C]':'text-[#2C2A29]'}`}>{fmt(value)}</div></div>);
 
-// Neue Komponente: AuthBadge (fehlte zuvor)
+// Neue Komponente: AuthBadge
 const AuthBadge: React.FC<{ auth: boolean; onClick: () => void }> = ({ auth, onClick }) => (
   <button
     type="button"
@@ -215,5 +289,5 @@ async function mockGetAIMotivation(entry: DailyEntry): Promise<string> {
   return lines[Math.floor(Math.random()*lines.length)] || 'Mission angenommen. Weiter so!';
 }
 
-// Canvas erwartet einen Default‑Export
+// Canvas erwartet einen Default-Export
 export default App;
